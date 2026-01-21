@@ -1,11 +1,10 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef, useEffect } from "react";
 import { Input } from "@/components/ui/input";
 import { Search, X, MapPin } from "lucide-react";
 import { CitySearchResult } from "@shared/schema";
 import { useQuery } from "@tanstack/react-query";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import debounce from "@/lib/debounce";
 
 interface CitySearchProps {
   onSelectCity: (city: CitySearchResult) => void;
@@ -16,13 +15,24 @@ export function CitySearch({ onSelectCity, placeholder = "Search for a city..." 
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [isFocused, setIsFocused] = useState(false);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const debouncedSearch = useCallback(
-    debounce((query: string) => {
+  const debouncedSearch = useCallback((query: string) => {
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+    }
+    debounceRef.current = setTimeout(() => {
       setDebouncedQuery(query);
-    }, 300),
-    []
-  );
+    }, 300);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current);
+      }
+    };
+  }, []);
 
   const { data: results, isLoading } = useQuery<CitySearchResult[]>({
     queryKey: ["/api/cities/search", debouncedQuery],
