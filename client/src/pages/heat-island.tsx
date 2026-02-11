@@ -55,6 +55,14 @@ interface CityPair {
   label: string;
 }
 
+const DEFAULT_URBAN: CitySearchResult = {
+  id: 1880252, name: "Singapore", latitude: 1.2897, longitude: 103.8501, country: "Singapore",
+};
+
+const DEFAULT_RURAL: CitySearchResult = {
+  id: 3413829, name: "Reykjavik", latitude: 64.1355, longitude: -21.8954, country: "Iceland",
+};
+
 const SUGGESTED_PAIRS: CityPair[] = [
   {
     label: "NYC vs. Hudson Valley",
@@ -79,8 +87,8 @@ const SUGGESTED_PAIRS: CityPair[] = [
 ];
 
 export default function HeatIsland() {
-  const [urbanCity, setUrbanCity] = useState<CitySearchResult | null>(null);
-  const [ruralCity, setRuralCity] = useState<CitySearchResult | null>(null);
+  const [urbanCity, setUrbanCity] = useState<CitySearchResult | null>(DEFAULT_URBAN);
+  const [ruralCity, setRuralCity] = useState<CitySearchResult | null>(DEFAULT_RURAL);
   const [decade, setDecade] = useState("2020s");
   const [isFahrenheit, setIsFahrenheit] = useState(true);
 
@@ -220,17 +228,13 @@ export default function HeatIsland() {
         </div>
       </div>
 
-      {!urbanCity && !ruralCity && (
-        <div className="flex-1 flex items-center justify-center p-8">
-          <div className="text-center max-w-md space-y-3">
-            <Thermometer className="w-12 h-12 text-muted-foreground mx-auto" />
-            <h2 className="text-lg font-semibold">Discover Urban Heat Island Effects</h2>
-            <p className="text-sm text-muted-foreground">
-              Select a major city and a nearby rural town to compare their temperatures.
-              Cities tend to be warmer due to concrete, asphalt, buildings, and reduced vegetation.
-            </p>
-            <div className="pt-3 space-y-2">
-              <p className="text-xs text-muted-foreground">Try a preset comparison:</p>
+      {(urbanCity || ruralCity) && (
+        <ScrollArea className="flex-1">
+          <div className="p-4 space-y-4">
+            <div className="text-center space-y-2" data-testid="text-narrative-intro">
+              <p className="text-sm text-muted-foreground">
+                Singapore varies 4°F all year. Reykjavik varies 27°F. Tap any city to start exploring.
+              </p>
               <div className="flex flex-wrap justify-center gap-2">
                 {SUGGESTED_PAIRS.map((pair) => (
                   <Button
@@ -245,13 +249,6 @@ export default function HeatIsland() {
                 ))}
               </div>
             </div>
-          </div>
-        </div>
-      )}
-
-      {(urbanCity || ruralCity) && (
-        <ScrollArea className="flex-1">
-          <div className="p-4 space-y-4">
             {isLoading && (
               <div className="space-y-4">
                 <Skeleton className="h-[350px] w-full" />

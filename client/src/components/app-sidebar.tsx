@@ -97,6 +97,9 @@ export function AppSidebar() {
             Open-Meteo API
           </a>
         </p>
+        <p className="text-xs text-muted-foreground" data-testid="text-last-updated">
+          Last updated: Feb 11, 2026
+        </p>
       </SidebarFooter>
     </Sidebar>
   );
