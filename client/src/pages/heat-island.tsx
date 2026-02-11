@@ -1,0 +1,365 @@
+import { useState, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { CitySearch } from "@/components/city-search";
+import { UnitToggle } from "@/components/unit-toggle";
+import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  ReferenceLine,
+} from "recharts";
+import { CitySearchResult, MonthlyTemperature, monthNames, decades } from "@shared/schema";
+import { Thermometer, Building, TreePine, ArrowRight, Info } from "lucide-react";
+import { ScrollArea } from "@/components/ui/scroll-area";
+
+function convertTemp(celsius: number, toFahrenheit: boolean): number {
+  if (toFahrenheit) return Math.round((celsius * 9) / 5 + 32);
+  return Math.round(celsius * 10) / 10;
+}
+
+interface LocationData {
+  city: CitySearchResult;
+  temperatures: MonthlyTemperature[];
+}
+
+export default function HeatIsland() {
+  const [urbanCity, setUrbanCity] = useState<CitySearchResult | null>(null);
+  const [ruralCity, setRuralCity] = useState<CitySearchResult | null>(null);
+  const [decade, setDecade] = useState("2020s");
+  const [isFahrenheit, setIsFahrenheit] = useState(true);
+
+  const fetchTemperature = async (city: CitySearchResult): Promise<LocationData> => {
+    const params = new URLSearchParams({
+      latitude: city.latitude.toString(),
+      longitude: city.longitude.toString(),
+      decade,
+    });
+    const response = await fetch(`/api/temperature?${params}`);
+    if (!response.ok) throw new Error(`Failed to fetch data for ${city.name}`);
+    const temperatures = await response.json();
+    return { city, temperatures };
+  };
+
+  const { data: urbanData, isLoading: urbanLoading } = useQuery<LocationData>({
+    queryKey: ["heat-island-urban", urbanCity?.id, decade],
+    queryFn: () => fetchTemperature(urbanCity!),
+    enabled: !!urbanCity,
+    staleTime: 1000 * 60 * 5,
+  });
+
+  const { data: ruralData, isLoading: ruralLoading } = useQuery<LocationData>({
+    queryKey: ["heat-island-rural", ruralCity?.id, decade],
+    queryFn: () => fetchTemperature(ruralCity!),
+    enabled: !!ruralCity,
+    staleTime: 1000 * 60 * 5,
+  });
+
+  const isLoading = urbanLoading || ruralLoading;
+  const hasBothCities = !!urbanData && !!ruralData;
+
+  const comparisonData = useMemo(() => {
+    if (!urbanData || !ruralData) return [];
+    return monthNames.map((month, index) => {
+      const urbanTemp = urbanData.temperatures[index];
+      const ruralTemp = ruralData.temperatures[index];
+      if (!urbanTemp || !ruralTemp) return { month, urban: 0, rural: 0, uhi: 0 };
+
+      const urban = convertTemp(urbanTemp.average, isFahrenheit);
+      const rural = convertTemp(ruralTemp.average, isFahrenheit);
+      const uhi = Math.round((urban - rural) * 10) / 10;
+      return { month, urban, rural, uhi };
+    });
+  }, [urbanData, ruralData, isFahrenheit]);
+
+  const uhiStats = useMemo(() => {
+    if (comparisonData.length === 0) return null;
+    const uhiValues = comparisonData.map((d) => d.uhi);
+    const avgUhi = Math.round((uhiValues.reduce((a, b) => a + b, 0) / uhiValues.length) * 10) / 10;
+    const maxUhi = Math.max(...uhiValues);
+    const maxMonth = monthNames[uhiValues.indexOf(maxUhi)];
+    const minUhi = Math.min(...uhiValues);
+    const minMonth = monthNames[uhiValues.indexOf(minUhi)];
+
+    const summerUhi = Math.round(([5, 6, 7].reduce((a, i) => a + uhiValues[i], 0) / 3) * 10) / 10;
+    const winterUhi = Math.round(([11, 0, 1].reduce((a, i) => a + uhiValues[i], 0) / 3) * 10) / 10;
+
+    return { avgUhi, maxUhi, maxMonth, minUhi, minMonth, summerUhi, winterUhi };
+  }, [comparisonData]);
+
+  const unit = isFahrenheit ? "F" : "C";
+
+  return (
+    <div className="h-[calc(100vh-49px)] flex flex-col">
+      <div className="p-4 pb-0">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
+          <div>
+            <h1 className="text-xl font-bold" data-testid="text-page-title">Urban Heat Island Explorer</h1>
+            <p className="text-sm text-muted-foreground">
+              Compare urban vs. rural temperatures to measure heat island effects
+            </p>
+          </div>
+          <UnitToggle isFahrenheit={isFahrenheit} onToggle={setIsFahrenheit} />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <Building className="w-4 h-4 text-red-500" />
+              <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                Urban Location
+              </span>
+            </div>
+            <CitySearch onSelectCity={setUrbanCity} placeholder="Search city..." />
+            {urbanCity && (
+              <p className="text-xs text-muted-foreground truncate" data-testid="text-urban-city">
+                {urbanCity.name}{urbanCity.admin1 ? `, ${urbanCity.admin1}` : ""}, {urbanCity.country}
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <TreePine className="w-4 h-4 text-green-500" />
+              <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                Rural / Small Town
+              </span>
+            </div>
+            <CitySearch onSelectCity={setRuralCity} placeholder="Search town..." />
+            {ruralCity && (
+              <p className="text-xs text-muted-foreground truncate" data-testid="text-rural-city">
+                {ruralCity.name}{ruralCity.admin1 ? `, ${ruralCity.admin1}` : ""}, {ruralCity.country}
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-1">
+            <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+              Decade
+            </span>
+            <Select value={decade} onValueChange={setDecade}>
+              <SelectTrigger data-testid="select-decade">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {decades.map((d) => (
+                  <SelectItem key={d} value={d}>{d}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+      </div>
+
+      {!urbanCity && !ruralCity && (
+        <div className="flex-1 flex items-center justify-center p-8">
+          <div className="text-center max-w-md space-y-3">
+            <Thermometer className="w-12 h-12 text-muted-foreground mx-auto" />
+            <h2 className="text-lg font-semibold">Discover Urban Heat Island Effects</h2>
+            <p className="text-sm text-muted-foreground">
+              Select a major city and a nearby rural town to compare their temperatures.
+              Cities tend to be warmer due to concrete, asphalt, buildings, and reduced vegetation.
+              This difference is called the "Urban Heat Island" effect.
+            </p>
+            <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground pt-2 flex-wrap">
+              <span>Try:</span>
+              <span className="text-foreground font-medium">New York</span>
+              <ArrowRight className="w-3 h-3" />
+              <span className="text-foreground font-medium">a nearby rural town</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {(urbanCity || ruralCity) && (
+        <ScrollArea className="flex-1">
+          <div className="p-4 space-y-4">
+            {isLoading && (
+              <div className="space-y-4">
+                <Skeleton className="h-[350px] w-full" />
+                <div className="grid grid-cols-3 gap-3">
+                  <Skeleton className="h-[100px]" />
+                  <Skeleton className="h-[100px]" />
+                  <Skeleton className="h-[100px]" />
+                </div>
+              </div>
+            )}
+
+            {!isLoading && hasBothCities && uhiStats && (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <Card className="p-3">
+                    <div className="flex items-center gap-2 mb-1">
+                      <Thermometer className="w-4 h-4 text-red-500" />
+                      <span className="text-xs text-muted-foreground uppercase tracking-wide">
+                        Avg UHI Intensity
+                      </span>
+                    </div>
+                    <p className="text-2xl font-bold" data-testid="text-avg-uhi">
+                      {uhiStats.avgUhi > 0 ? "+" : ""}{uhiStats.avgUhi}°{unit}
+                    </p>
+                    <p className="text-xs text-muted-foreground">Annual average</p>
+                  </Card>
+
+                  <Card className="p-3">
+                    <div className="flex items-center gap-2 mb-1">
+                      <Thermometer className="w-4 h-4 text-orange-500" />
+                      <span className="text-xs text-muted-foreground uppercase tracking-wide">
+                        Peak UHI
+                      </span>
+                    </div>
+                    <p className="text-2xl font-bold" data-testid="text-peak-uhi">
+                      {uhiStats.maxUhi > 0 ? "+" : ""}{uhiStats.maxUhi}°{unit}
+                    </p>
+                    <p className="text-xs text-muted-foreground">in {uhiStats.maxMonth}</p>
+                  </Card>
+
+                  <Card className="p-3">
+                    <div className="flex items-center gap-2 mb-1">
+                      <Building className="w-4 h-4 text-red-400" />
+                      <span className="text-xs text-muted-foreground uppercase tracking-wide">
+                        Summer UHI
+                      </span>
+                    </div>
+                    <p className="text-2xl font-bold" data-testid="text-summer-uhi">
+                      {uhiStats.summerUhi > 0 ? "+" : ""}{uhiStats.summerUhi}°{unit}
+                    </p>
+                    <p className="text-xs text-muted-foreground">Jun / Jul / Aug</p>
+                  </Card>
+
+                  <Card className="p-3">
+                    <div className="flex items-center gap-2 mb-1">
+                      <TreePine className="w-4 h-4 text-blue-400" />
+                      <span className="text-xs text-muted-foreground uppercase tracking-wide">
+                        Winter UHI
+                      </span>
+                    </div>
+                    <p className="text-2xl font-bold" data-testid="text-winter-uhi">
+                      {uhiStats.winterUhi > 0 ? "+" : ""}{uhiStats.winterUhi}°{unit}
+                    </p>
+                    <p className="text-xs text-muted-foreground">Dec / Jan / Feb</p>
+                  </Card>
+                </div>
+
+                <Card className="p-4">
+                  <h3 className="text-sm font-semibold mb-3">
+                    Temperature Comparison ({decade})
+                  </h3>
+                  <div className="h-[300px]">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={comparisonData} margin={{ top: 10, right: 30, left: 10, bottom: 10 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" strokeOpacity={0.5} />
+                        <XAxis dataKey="month" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 12 }} axisLine={{ stroke: "hsl(var(--border))" }} />
+                        <YAxis tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 12 }} axisLine={{ stroke: "hsl(var(--border))" }} tickFormatter={(v) => `${v}°`} />
+                        <Line type="monotone" dataKey="urban" name={urbanData.city.name} stroke="#ef4444" strokeWidth={3} dot={{ r: 4, fill: "#ef4444" }} />
+                        <Line type="monotone" dataKey="rural" name={ruralData.city.name} stroke="#22c55e" strokeWidth={3} dot={{ r: 4, fill: "#22c55e" }} />
+                        <Tooltip
+                          contentStyle={{ backgroundColor: "hsl(var(--popover))", border: "1px solid hsl(var(--popover-border))", borderRadius: "8px" }}
+                          formatter={(value: number, name: string) => [`${value}°${unit}`, name]}
+                        />
+                        <Legend formatter={(value) => <span style={{ color: "hsl(var(--foreground))", fontSize: "12px" }}>{value}</span>} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </Card>
+
+                <Card className="p-4">
+                  <h3 className="text-sm font-semibold mb-3">
+                    UHI Intensity by Month (Urban - Rural)
+                  </h3>
+                  <div className="h-[250px]">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={comparisonData} margin={{ top: 10, right: 30, left: 10, bottom: 10 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" strokeOpacity={0.5} />
+                        <XAxis dataKey="month" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 12 }} axisLine={{ stroke: "hsl(var(--border))" }} />
+                        <YAxis tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 12 }} axisLine={{ stroke: "hsl(var(--border))" }} tickFormatter={(v) => `${v > 0 ? "+" : ""}${v}°`} />
+                        <ReferenceLine y={0} stroke="hsl(var(--muted-foreground))" strokeDasharray="3 3" />
+                        <Bar
+                          dataKey="uhi"
+                          name="UHI Intensity"
+                          fill="#f97316"
+                          radius={[4, 4, 0, 0]}
+                        />
+                        <Tooltip
+                          contentStyle={{ backgroundColor: "hsl(var(--popover))", border: "1px solid hsl(var(--popover-border))", borderRadius: "8px" }}
+                          formatter={(value: number) => [`${value > 0 ? "+" : ""}${value}°${unit}`, "UHI Intensity"]}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </Card>
+
+                <Card className="p-4">
+                  <div className="flex items-center gap-2 mb-3">
+                    <Info className="w-4 h-4 text-muted-foreground" />
+                    <h3 className="text-sm font-semibold">Insights</h3>
+                  </div>
+                  <div className="space-y-3 text-sm text-muted-foreground">
+                    <div className="flex gap-2">
+                      <Building className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                      <p>
+                        <span className="font-medium text-foreground">{urbanData.city.name}</span> is on average{" "}
+                        <span className="font-semibold text-foreground">
+                          {Math.abs(uhiStats.avgUhi)}°{unit} {uhiStats.avgUhi >= 0 ? "warmer" : "cooler"}
+                        </span>{" "}
+                        than <span className="font-medium text-foreground">{ruralData.city.name}</span> across all months.
+                      </p>
+                    </div>
+                    {uhiStats.summerUhi > uhiStats.winterUhi ? (
+                      <div className="flex gap-2">
+                        <Thermometer className="w-4 h-4 text-orange-500 shrink-0 mt-0.5" />
+                        <p>
+                          The heat island effect is stronger in summer ({uhiStats.summerUhi > 0 ? "+" : ""}{uhiStats.summerUhi}°{unit}) than winter ({uhiStats.winterUhi > 0 ? "+" : ""}{uhiStats.winterUhi}°{unit}). Summer UHI amplifies heat stress risks, increases energy demand for cooling, and can worsen air quality.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="flex gap-2">
+                        <Thermometer className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
+                        <p>
+                          The heat island effect is stronger in winter ({uhiStats.winterUhi > 0 ? "+" : ""}{uhiStats.winterUhi}°{unit}) than summer ({uhiStats.summerUhi > 0 ? "+" : ""}{uhiStats.summerUhi}°{unit}). Winter UHI is common in colder climates where buildings, heating systems, and reduced snow cover retain heat.
+                        </p>
+                      </div>
+                    )}
+                    <div className="flex gap-2">
+                      <ArrowRight className="w-4 h-4 text-muted-foreground shrink-0 mt-0.5" />
+                      <p>
+                        The peak difference occurs in <span className="font-medium text-foreground">{uhiStats.maxMonth}</span> at{" "}
+                        <span className="font-semibold">{uhiStats.maxUhi > 0 ? "+" : ""}{uhiStats.maxUhi}°{unit}</span>.
+                        The smallest difference is in <span className="font-medium text-foreground">{uhiStats.minMonth}</span> at{" "}
+                        <span className="font-semibold">{uhiStats.minUhi > 0 ? "+" : ""}{uhiStats.minUhi}°{unit}</span>.
+                      </p>
+                    </div>
+                  </div>
+                </Card>
+              </>
+            )}
+
+            {!isLoading && !hasBothCities && (urbanCity || ruralCity) && (
+              <div className="flex items-center justify-center p-8">
+                <p className="text-sm text-muted-foreground">
+                  Select both an urban and rural location to compare their temperatures.
+                </p>
+              </div>
+            )}
+          </div>
+        </ScrollArea>
+      )}
+    </div>
+  );
+}

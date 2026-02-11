@@ -1,4 +1,3 @@
-import { ThemeToggle } from "./theme-toggle";
 import { UnitToggle } from "./unit-toggle";
 import { TemperatureTypeSelector } from "./temperature-type-selector";
 import { CitySlot } from "./city-slot";
@@ -28,9 +27,8 @@ export function ControlPanel({
   onDecadeChange,
 }: ControlPanelProps) {
   return (
-    <div className="flex flex-col h-full bg-sidebar border-r border-sidebar-border">
-      <div className="flex items-center justify-between gap-4 p-4 border-b border-sidebar-border flex-wrap">
-        <ThemeToggle />
+    <div className="flex flex-col h-full bg-background">
+      <div className="flex items-center justify-end gap-4 p-4 border-b border-border flex-wrap">
         <UnitToggle isFahrenheit={isFahrenheit} onToggle={onUnitToggle} />
       </div>
 
@@ -56,10 +54,6 @@ export function ControlPanel({
               {slotIndex < 2 && <Separator className="mt-6" />}
             </div>
           ))}
-
-          <div className="pt-4 text-xs text-muted-foreground text-center">
-            <p>Drag the radial chart to rotate</p>
-          </div>
         </div>
       </ScrollArea>
     </div>
