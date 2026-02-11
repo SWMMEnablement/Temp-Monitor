@@ -1,10 +1,10 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CitySearch } from "@/components/city-search";
 import { UnitToggle } from "@/components/unit-toggle";
 import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
   SelectContent,
@@ -26,7 +26,7 @@ import {
   ReferenceLine,
 } from "recharts";
 import { CitySearchResult, MonthlyTemperature, monthNames, decades } from "@shared/schema";
-import { Thermometer, Building, TreePine, ArrowRight, Info } from "lucide-react";
+import { Thermometer, Building, TreePine, ArrowRight, Info, Download } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 
 function convertTemp(celsius: number, toFahrenheit: boolean): number {
@@ -34,10 +34,49 @@ function convertTemp(celsius: number, toFahrenheit: boolean): number {
   return Math.round(celsius * 10) / 10;
 }
 
+function downloadCsv(filename: string, csvContent: string) {
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 interface LocationData {
   city: CitySearchResult;
   temperatures: MonthlyTemperature[];
 }
+
+interface CityPair {
+  urban: CitySearchResult;
+  rural: CitySearchResult;
+  label: string;
+}
+
+const SUGGESTED_PAIRS: CityPair[] = [
+  {
+    label: "NYC vs. Hudson Valley",
+    urban: { id: 5128581, name: "New York", latitude: 40.7143, longitude: -74.006, country: "United States", admin1: "New York" },
+    rural: { id: 5110077, name: "Beacon", latitude: 41.5048, longitude: -73.9696, country: "United States", admin1: "New York" },
+  },
+  {
+    label: "Phoenix vs. Wickenburg",
+    urban: { id: 5308655, name: "Phoenix", latitude: 33.4484, longitude: -112.074, country: "United States", admin1: "Arizona" },
+    rural: { id: 5318313, name: "Wickenburg", latitude: 33.9686, longitude: -112.7296, country: "United States", admin1: "Arizona" },
+  },
+  {
+    label: "London vs. Canterbury",
+    urban: { id: 2643743, name: "London", latitude: 51.5074, longitude: -0.1278, country: "United Kingdom" },
+    rural: { id: 2653877, name: "Canterbury", latitude: 51.28, longitude: 1.08, country: "United Kingdom" },
+  },
+  {
+    label: "Tokyo vs. Hakone",
+    urban: { id: 1850147, name: "Tokyo", latitude: 35.6762, longitude: 139.6503, country: "Japan" },
+    rural: { id: 1863357, name: "Hakone", latitude: 35.2323, longitude: 139.107, country: "Japan" },
+  },
+];
 
 export default function HeatIsland() {
   const [urbanCity, setUrbanCity] = useState<CitySearchResult | null>(null);
@@ -102,6 +141,20 @@ export default function HeatIsland() {
 
     return { avgUhi, maxUhi, maxMonth, minUhi, minMonth, summerUhi, winterUhi };
   }, [comparisonData]);
+
+  const handleSelectPair = useCallback((pair: CityPair) => {
+    setUrbanCity(pair.urban);
+    setRuralCity(pair.rural);
+  }, []);
+
+  const handleExportCsv = useCallback(() => {
+    if (!urbanData || !ruralData || comparisonData.length === 0) return;
+    const u = isFahrenheit ? "F" : "C";
+    const header = `Month,${urbanData.city.name} (°${u}),${ruralData.city.name} (°${u}),UHI Intensity (°${u})`;
+    const rows = comparisonData.map((d) => `${d.month},${d.urban},${d.rural},${d.uhi}`);
+    const csv = [header, ...rows].join("\n");
+    downloadCsv(`${urbanData.city.name}_vs_${ruralData.city.name}_UHI.csv`, csv);
+  }, [urbanData, ruralData, comparisonData, isFahrenheit]);
 
   const unit = isFahrenheit ? "F" : "C";
 
@@ -175,13 +228,22 @@ export default function HeatIsland() {
             <p className="text-sm text-muted-foreground">
               Select a major city and a nearby rural town to compare their temperatures.
               Cities tend to be warmer due to concrete, asphalt, buildings, and reduced vegetation.
-              This difference is called the "Urban Heat Island" effect.
             </p>
-            <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground pt-2 flex-wrap">
-              <span>Try:</span>
-              <span className="text-foreground font-medium">New York</span>
-              <ArrowRight className="w-3 h-3" />
-              <span className="text-foreground font-medium">a nearby rural town</span>
+            <div className="pt-3 space-y-2">
+              <p className="text-xs text-muted-foreground">Try a preset comparison:</p>
+              <div className="flex flex-wrap justify-center gap-2">
+                {SUGGESTED_PAIRS.map((pair) => (
+                  <Button
+                    key={pair.label}
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleSelectPair(pair)}
+                    data-testid={`button-pair-${pair.label.toLowerCase().replace(/\s+/g, "-")}`}
+                  >
+                    {pair.label}
+                  </Button>
+                ))}
+              </div>
             </div>
           </div>
         </div>
@@ -203,6 +265,18 @@ export default function HeatIsland() {
 
             {!isLoading && hasBothCities && uhiStats && (
               <>
+                <div className="flex items-center justify-end">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleExportCsv}
+                    data-testid="button-export-csv"
+                  >
+                    <Download className="w-3 h-3 mr-1" />
+                    Export CSV
+                  </Button>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <Card className="p-3">
                     <div className="flex items-center gap-2 mb-1">

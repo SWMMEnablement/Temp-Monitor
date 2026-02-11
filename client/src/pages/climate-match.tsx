@@ -1,9 +1,8 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Badge } from "@/components/ui/badge";
 import { Slider } from "@/components/ui/slider";
 import {
   LineChart,
@@ -13,11 +12,10 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  ReferenceLine,
   ReferenceArea,
 } from "recharts";
 import { MonthlyTemperature, monthNames } from "@shared/schema";
-import { Heart, MapPin, Search, ChevronDown, ChevronUp, Loader2 } from "lucide-react";
+import { Heart, MapPin, Search, ChevronDown, ChevronUp, Loader2, Download } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 
 function convertTemp(celsius: number, toFahrenheit: boolean): number {
@@ -146,6 +144,23 @@ export default function ClimateMatch() {
     setHasSearched(true);
     refetch();
   };
+
+  const handleExportCsv = useCallback(() => {
+    if (cityResults.length === 0) return;
+    const u = isFahrenheit ? "F" : "C";
+    const header = `Rank,City,Country,Score (%),Summer Avg (°${u}),Winter Avg (°${u})`;
+    const rows = cityResults.map((r, i) =>
+      `${i + 1},"${r.city.name}","${r.city.country}",${r.score},${r.summerAvg},${r.winterAvg}`
+    );
+    const csv = [header, ...rows].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "climate_match_results.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  }, [cityResults, isFahrenheit]);
 
   const unit = isFahrenheit ? "F" : "C";
 
@@ -308,9 +323,20 @@ export default function ClimateMatch() {
 
             {!isLoading && cityResults.length > 0 && (
               <>
-                <p className="text-sm text-muted-foreground mb-2">
-                  {cityResults.filter((r) => r.score >= 50).length} of {cityResults.length} cities match your preferences
-                </p>
+                <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+                  <p className="text-sm text-muted-foreground">
+                    {cityResults.filter((r) => r.score >= 50).length} of {cityResults.length} cities match your preferences
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleExportCsv}
+                    data-testid="button-export-csv"
+                  >
+                    <Download className="w-3 h-3 mr-1" />
+                    Export CSV
+                  </Button>
+                </div>
 
                 {cityResults.map((result, index) => (
                   <Card key={result.city.name} className="overflow-visible">

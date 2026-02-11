@@ -1,9 +1,9 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CitySearch } from "@/components/city-search";
 import { UnitToggle } from "@/components/unit-toggle";
 import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   LineChart,
@@ -19,7 +19,7 @@ import {
   AreaChart,
 } from "recharts";
 import { CitySearchResult, MonthlyTemperature, monthNames } from "@shared/schema";
-import { TrendingUp, TrendingDown, Minus, Flame, Snowflake, ArrowRight } from "lucide-react";
+import { TrendingUp, TrendingDown, Minus, Flame, Snowflake, ArrowRight, Download, MapPin } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 
 const decadeList = ["1960s", "1970s", "1980s", "1990s", "2000s", "2010s", "2020s"];
@@ -33,6 +33,23 @@ const decadeColors = [
   "#ef4444",
 ];
 
+const DEFAULT_CITY: CitySearchResult = {
+  id: 5128581,
+  name: "New York",
+  latitude: 40.7143,
+  longitude: -74.006,
+  country: "United States",
+  admin1: "New York",
+};
+
+const SUGGESTED_CITIES: CitySearchResult[] = [
+  { id: 5368361, name: "Los Angeles", latitude: 34.0522, longitude: -118.2437, country: "United States", admin1: "California" },
+  { id: 2643743, name: "London", latitude: 51.5074, longitude: -0.1278, country: "United Kingdom" },
+  { id: 1850147, name: "Tokyo", latitude: 35.6762, longitude: 139.6503, country: "Japan" },
+  { id: 2988507, name: "Paris", latitude: 48.8566, longitude: 2.3522, country: "France" },
+  { id: 993800, name: "Cape Town", latitude: -33.9249, longitude: 18.4241, country: "South Africa" },
+];
+
 function convertTemp(celsius: number, toFahrenheit: boolean): number {
   if (toFahrenheit) return Math.round((celsius * 9) / 5 + 32);
   return Math.round(celsius * 10) / 10;
@@ -44,8 +61,18 @@ interface DecadeData {
   color: string;
 }
 
+function downloadCsv(filename: string, csvContent: string) {
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 export default function ClimateShift() {
-  const [selectedCity, setSelectedCity] = useState<CitySearchResult | null>(null);
+  const [selectedCity, setSelectedCity] = useState<CitySearchResult | null>(DEFAULT_CITY);
   const [isFahrenheit, setIsFahrenheit] = useState(true);
 
   const { data: decadeData = [], isLoading } = useQuery<DecadeData[]>({
@@ -143,6 +170,20 @@ export default function ClimateShift() {
     };
   }, [warmingTrend, decadeData]);
 
+  const handleExportCsv = useCallback(() => {
+    if (!selectedCity || decadeData.length === 0) return;
+    const header = ["Month", ...decadeList.map((d) => `${d} (°${isFahrenheit ? "F" : "C"})`)].join(",");
+    const rows = monthNames.map((month, i) => {
+      const values = decadeData.map((dd) => {
+        const temp = dd.temperatures[i];
+        return temp ? convertTemp(temp.average, isFahrenheit) : "";
+      });
+      return [month, ...values].join(",");
+    });
+    const csv = [header, ...rows].join("\n");
+    downloadCsv(`${selectedCity.name.replace(/\s+/g, "_")}_climate_shift.csv`, csv);
+  }, [selectedCity, decadeData, isFahrenheit]);
+
   const unit = isFahrenheit ? "F" : "C";
 
   return (
@@ -165,6 +206,24 @@ export default function ClimateShift() {
             </div>
           </div>
         </div>
+
+        {selectedCity && (
+          <div className="flex items-center gap-2 flex-wrap mb-2">
+            <span className="text-xs text-muted-foreground">Quick pick:</span>
+            {SUGGESTED_CITIES.filter((c) => c.id !== selectedCity?.id).slice(0, 4).map((city) => (
+              <Button
+                key={city.id}
+                variant="ghost"
+                size="sm"
+                onClick={() => setSelectedCity(city)}
+                data-testid={`button-quick-${city.name.toLowerCase().replace(/\s+/g, "-")}`}
+              >
+                <MapPin className="w-3 h-3 mr-1" />
+                {city.name}
+              </Button>
+            ))}
+          </div>
+        )}
       </div>
 
       {!selectedCity && (
@@ -175,6 +234,20 @@ export default function ClimateShift() {
             <p className="text-sm text-muted-foreground">
               Search for any city to see how its average temperatures have shifted from the 1960s to the 2020s. Discover warming trends, seasonal shifts, and what they mean.
             </p>
+            <div className="flex flex-wrap justify-center gap-2 pt-2">
+              {[DEFAULT_CITY, ...SUGGESTED_CITIES].map((city) => (
+                <Button
+                  key={city.id}
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setSelectedCity(city)}
+                  data-testid={`button-suggest-${city.name.toLowerCase().replace(/\s+/g, "-")}`}
+                >
+                  <MapPin className="w-3 h-3 mr-1" />
+                  {city.name}
+                </Button>
+              ))}
+            </div>
           </div>
         </div>
       )}
@@ -182,13 +255,26 @@ export default function ClimateShift() {
       {selectedCity && (
         <ScrollArea className="flex-1">
           <div className="p-4 space-y-4">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-lg font-semibold" data-testid="text-selected-city">
-                {selectedCity.name}
-              </h2>
-              <span className="text-sm text-muted-foreground">
-                {selectedCity.admin1 ? `${selectedCity.admin1}, ` : ""}{selectedCity.country}
-              </span>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-lg font-semibold" data-testid="text-selected-city">
+                  {selectedCity.name}
+                </h2>
+                <span className="text-sm text-muted-foreground">
+                  {selectedCity.admin1 ? `${selectedCity.admin1}, ` : ""}{selectedCity.country}
+                </span>
+              </div>
+              {decadeData.length > 0 && !isLoading && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleExportCsv}
+                  data-testid="button-export-csv"
+                >
+                  <Download className="w-3 h-3 mr-1" />
+                  Export CSV
+                </Button>
+              )}
             </div>
 
             {isLoading && (
