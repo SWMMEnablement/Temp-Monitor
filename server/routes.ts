@@ -130,6 +130,9 @@ function calculateMonthlyAverages(
   });
 }
 
+const temperatureCache = new Map<string, { data: unknown; timestamp: number }>();
+const CACHE_TTL = 1000 * 60 * 30;
+
 export async function registerRoutes(
   httpServer: Server,
   app: Express
@@ -172,6 +175,12 @@ export async function registerRoutes(
         req.query
       );
 
+      const cacheKey = `${latitude.toFixed(4)}_${longitude.toFixed(4)}_${decade}`;
+      const cached = temperatureCache.get(cacheKey);
+      if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
+        return res.json(cached.data);
+      }
+
       const { startDate, endDate } = getDecadeDateRange(decade);
 
       const response = await fetch(
@@ -205,6 +214,7 @@ export async function registerRoutes(
         data.daily.apparent_temperature_mean || []
       );
 
+      temperatureCache.set(cacheKey, { data: monthlyTemperatures, timestamp: Date.now() });
       res.json(monthlyTemperatures);
     } catch (error) {
       console.error("Temperature fetch error:", error);

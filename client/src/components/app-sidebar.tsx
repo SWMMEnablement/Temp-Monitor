@@ -92,7 +92,7 @@ export function AppSidebar() {
             href="https://open-meteo.com/"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-primary hover:underline"
+            className="underline"
           >
             Open-Meteo API
           </a>
