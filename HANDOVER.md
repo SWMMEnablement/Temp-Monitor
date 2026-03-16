@@ -1,7 +1,7 @@
 # Climate Intelligence Tools — Handover Document
 
 **Project Name:** Climate Intelligence Tools
-**Last Updated:** February 22, 2026
+**Last Updated:** March 16, 2026
 **Live URL:** epanetquizzer.com
 **Platform:** Replit (Node.js + React)
 
@@ -187,6 +187,14 @@ All temperatures are in **Celsius**. Frontend handles conversion to Fahrenheit.
 
 The server aggregates raw daily data into monthly averages across the full decade.
 
+### Server-Side Validation
+Routes use their own Zod schemas (defined in `server/routes.ts`, not imported from `shared/schema.ts`):
+- `citySearchSchema`: validates `{ q: string (min 2 chars) }`
+- `temperatureRequestSchema`: validates `{ latitude: string→float, longitude: string→float, decade: string }` (note: query params arrive as strings, so the server schema uses `.transform(parseFloat)` unlike the shared schema which expects numbers)
+
+### Server Architecture Note
+`server/index.ts` creates the HTTP server and passes it to `registerRoutes(httpServer, app)`. The function returns the same `httpServer` object. Vite dev middleware (or static file serving in production) is set up *after* routes, so the SPA catch-all doesn't intercept API requests.
+
 ---
 
 ## 5. Data Flow
@@ -227,14 +235,23 @@ Recharts renders visualization
 monthNames: ["Jan", "Feb", ..., "Dec"]
 decades: ["1960s", "1970s", "1980s", "1990s", "2000s", "2010s", "2020s"]
 temperatureTypes: ["average", "high", "low", "feelsLike"]
-cityColors: ["#f97316", "#22c55e", "#a855f7", "#3b82f6", "#ef4444"]
+cityColors: ["#f97316" (orange), "#22c55e" (green), "#a855f7" (purple), "#3b82f6" (blue), "#ef4444" (red)]
+
+// Zod Schemas
+citySearchResultSchema → CitySearchResult type
+monthlyTemperatureSchema → MonthlyTemperature type
+cityTemperatureDataSchema → CityTemperatureData type
+temperatureRequestSchema → TemperatureRequest type
 
 // Types
-CitySearchResult { id, name, latitude, longitude, country, admin1? }
-MonthlyTemperature { month, average, high, low, feelsLike }
-CityTemperatureData { city, decade, temperatures[], color }
-SelectedCity { city, decade, color }
+CitySearchResult { id: number, name: string, latitude: number, longitude: number, country: string, admin1?: string }
+MonthlyTemperature { month: string, average: number, high: number, low: number, feelsLike: number }
+CityTemperatureData { city: CitySearchResult, decade: string, temperatures: MonthlyTemperature[], color: string }
+TemperatureRequest { latitude: number, longitude: number, decade: string }
+SelectedCity (interface) { city: CitySearchResult, decade: string, color: string }
 ```
+
+**Note:** The `TemperatureTypeSelector` component also renders a "Mean" button, but `mean` is not a field in `MonthlyTemperature` or included in `temperatureTypes`. This is a minor inconsistency — the Mean button will render but show 0 values since the data field doesn't exist.
 
 ---
 
@@ -261,6 +278,12 @@ Referenced in Tailwind config as: `hsl(var(--background) / <alpha-value>)`
 - `.hover-elevate`: Adds a transparent overlay on hover via `::after` pseudo-element
 - `.toggle-elevate`: Toggleable elevation state
 
+### App Layout (App.tsx)
+The root layout wraps everything in providers (ThemeProvider → QueryClientProvider → TooltipProvider → SidebarProvider) and uses a flex layout:
+- Left: Collapsible `AppSidebar` (16rem expanded, 3rem collapsed)
+- Right: Sticky header with `SidebarTrigger` button, then `<main>` with page routes
+- Sidebar footer shows: ThemeToggle, Open-Meteo attribution link, "Last updated: Feb 11, 2026"
+
 ---
 
 ## 8. Component Architecture
@@ -268,16 +291,16 @@ Referenced in Tailwind config as: `hsl(var(--background) / <alpha-value>)`
 ### Page Components (self-contained)
 Each page manages its own state, data fetching, and layout:
 
-- **Climate Shift** (`climate-shift.tsx`): Has DEFAULT_CITY (New York), SUGGESTED_CITIES, fetches all 7 decades in parallel, computes warming trends and narrative stats.
-- **Heat Island** (`heat-island.tsx`): Has DEFAULT_URBAN (Singapore), DEFAULT_RURAL (Reykjavik), SUGGESTED_PAIRS (NYC/Hudson Valley, Phoenix/Wickenburg, London/Canterbury, Tokyo/Hakone), computes UHI intensity.
-- **Climate Match** (`climate-match.tsx`): Has SAMPLE_CITIES (30 cities worldwide), temperature preference sliders, scoring algorithm (starts at 100, deducts 5 points per degree outside range).
-- **Explorer** (`explorer.tsx`): Uses ControlPanel sidebar with 3 CitySlot components, VisualizationContainer with tab switching (polar/line/table).
+- **Climate Shift** (`climate-shift.tsx`): Default city is New York (id 5128581). Suggested cities: Los Angeles, London, Tokyo, Paris, Cape Town. Fetches all 7 decades in parallel, computes warming trends and narrative stats with seasonal analysis.
+- **Heat Island** (`heat-island.tsx`): Default urban is Singapore (id 1880252), default rural is Reykjavik (id 3413829). Suggested pairs: NYC/Beacon, Phoenix/Wickenburg, London/Canterbury, Tokyo/Hakone. Computes UHI intensity per month.
+- **Climate Match** (`climate-match.tsx`): 30 hardcoded sample cities (12 US, 18 international). Temperature preference sliders default to 70–85°F summer, 32–50°F winter. Scoring: starts at 100, deducts 5 per degree outside preference range. Fetches 2020s data for all 30 cities in parallel. US cities: New York, Los Angeles, Chicago, Miami, Denver, Seattle, Phoenix, Portland, San Francisco, Austin, Boston, Nashville. International: London, Paris, Tokyo, Sydney, Berlin, Barcelona, Toronto, Vancouver, Singapore, Dubai, Bangkok, Mexico City, Buenos Aires, Cape Town, Lisbon, Athens, Stockholm, Mumbai.
+- **Explorer** (`explorer.tsx`): Uses ControlPanel sidebar with 3 CitySlot components, VisualizationContainer with tab switching (polar/line/table). No default cities — starts blank.
 
 ### Reusable Components
 - `CitySearch`: Debounced autocomplete (300ms delay), dropdown results
 - `UnitToggle`: °F/°C switch
 - `DecadeSelector`: Dropdown for selecting decades
-- `TemperatureTypeSelector`: Buttons for Average/FeelsLike/High/Low
+- `TemperatureTypeSelector`: Buttons for Average/FeelsLike/High/Low (note: component UI also defines a "Mean" option, but `shared/schema.ts` only lists 4 types)
 
 ### Visualization Components (Explorer-specific)
 - `TemperaturePolarChart`: Radar/spider chart using Recharts RadarChart
@@ -361,9 +384,12 @@ All interactive and meaningful UI elements have `data-testid` attributes:
 3. **No shareable URLs**: App state (selected cities, decades, view mode) is not reflected in the URL. No deep linking.
 4. **Explorer defaults to radial chart**: The polar/radar view is the default but less readable than the line chart for data comparison.
 5. **No error boundaries**: API failures show generic error states; no retry UI.
-6. **Duplicate `convertTemp` functions**: The temperature conversion function is defined separately in multiple files instead of being shared.
-7. **`home.tsx` is unused**: Legacy page file still exists but is not routed.
-8. **Sidebar CSS variable duplication**: Sidebar variables are defined twice in `index.css` (once in main `:root`/`.dark` blocks and again in `@layer base`).
+6. **Duplicate `convertTemp` functions**: The temperature conversion function is copy-pasted in `climate-shift.tsx`, `heat-island.tsx`, `climate-match.tsx`, `temperature-line-chart.tsx`, and `temperature-polar-chart.tsx` instead of being shared from a utility module.
+7. **`home.tsx` is unused**: Legacy page file still exists in `client/src/pages/` but is not routed in `App.tsx`.
+8. **Sidebar CSS variable duplication**: Sidebar variables are defined twice in `index.css` — once in the main `:root`/`.dark` blocks (lines 27–36, 121–129) and again in `@layer base` (lines 178–197). The `@layer base` values override the earlier ones.
+9. **"Mean" temperature type mismatch**: `TemperatureTypeSelector` UI renders 5 options (Average, Feels Like, High, Mean, Low) but only 4 exist in the data model. The "Mean" button is non-functional.
+10. **Duplicate `@layer base` rules**: `body` styles are defined twice in `index.css` (lines 175–177 and 311–317) with slightly different rules.
+11. **Server vs shared schema duplication**: `temperatureRequestSchema` exists in both `shared/schema.ts` and `server/routes.ts` with different field types (number vs string→transform). The shared version is not used by the server.
 
 ---
 
