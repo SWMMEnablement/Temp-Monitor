@@ -119,7 +119,7 @@ export default function ClimateShift() {
           });
 
           const response = await fetch(`/api/temperature?${params}`);
-          if (!response.ok) throw new Error(`Failed to fetch ${decade} data`);
+          if (!response.ok) throw new Error(`${response.status}: Failed to fetch ${decade} data`);
           const temperatures = await response.json();
           return { decade, temperatures, color: decadeColors[index] };
         })

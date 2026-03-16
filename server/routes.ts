@@ -228,6 +228,9 @@ export async function registerRoutes(
       if (!response.ok) {
         const text = await response.text();
         console.error("Open-Meteo API error:", text);
+        if (response.status === 429 || text.includes("rate limit") || text.includes("limit exceeded")) {
+          return res.status(429).json({ error: "Rate limit exceeded. Please try again in a few minutes." });
+        }
         throw new Error("Failed to fetch temperature data");
       }
 

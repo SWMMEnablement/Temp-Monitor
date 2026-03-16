@@ -161,7 +161,7 @@ export default function Explorer() {
 
           const response = await fetch(`/api/temperature?${params}`);
           if (!response.ok) {
-            throw new Error(`Failed to fetch temperature for ${selectedCity.city.name}`);
+            throw new Error(`${response.status}: Failed to fetch temperature for ${selectedCity.city.name}`);
           }
 
           const temperatures = await response.json();

@@ -158,7 +158,10 @@ export default function ClimateMatch() {
             decade: "2020s",
           });
           const response = await fetch(`/api/temperature?${params}`);
-          if (!response.ok) return null;
+          if (!response.ok) {
+              if (response.status === 429) throw new Error("429: Rate limit exceeded");
+              return null;
+            }
           const temperatures: MonthlyTemperature[] = await response.json();
 
           const summerMonths = [5, 6, 7];

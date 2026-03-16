@@ -8,7 +8,8 @@ interface DataErrorProps {
 }
 
 export function DataError({ error, onRetry, cityName }: DataErrorProps) {
-  const isRateLimit = error.message.includes("429");
+  const msg = error.message.toLowerCase();
+  const isRateLimit = msg.includes("429") || msg.includes("rate limit") || msg.includes("limit exceeded");
 
   return (
     <div className="flex flex-col items-center gap-3 py-12 text-center" data-testid="data-error">
@@ -20,7 +21,7 @@ export function DataError({ error, onRetry, cityName }: DataErrorProps) {
       </h3>
       <p className="text-xs text-muted-foreground max-w-xs">
         {isRateLimit
-          ? "The climate data API has a rate limit. Try again in 30 seconds."
+          ? "The climate data API has a rate limit. Try again in a few minutes."
           : "The Open-Meteo API may be temporarily unavailable."}
       </p>
       <Button
