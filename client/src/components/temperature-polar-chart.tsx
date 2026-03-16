@@ -10,18 +10,12 @@ import {
   Legend,
 } from "recharts";
 import { CityTemperatureData, monthNames } from "@shared/schema";
+import { convertTemp } from "@/lib/temperature";
 
 interface TemperaturePolarChartProps {
   data: CityTemperatureData[];
   temperatureType: string;
   isFahrenheit: boolean;
-}
-
-function convertTemp(celsius: number, toFahrenheit: boolean): number {
-  if (toFahrenheit) {
-    return Math.round((celsius * 9) / 5 + 32);
-  }
-  return Math.round(celsius);
 }
 
 export function TemperaturePolarChart({

@@ -8,18 +8,12 @@ import {
 } from "@/components/ui/table";
 import { CityTemperatureData, monthNames } from "@shared/schema";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
+import { convertTemp } from "@/lib/temperature";
 
 interface TemperatureDataTableProps {
   data: CityTemperatureData[];
   temperatureType: string;
   isFahrenheit: boolean;
-}
-
-function convertTemp(celsius: number, toFahrenheit: boolean): number {
-  if (toFahrenheit) {
-    return Math.round((celsius * 9) / 5 + 32);
-  }
-  return Math.round(celsius);
 }
 
 export function TemperatureDataTable({

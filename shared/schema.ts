@@ -34,6 +34,9 @@ export const monthlyTemperatureSchema = z.object({
   high: z.number(),
   low: z.number(),
   feelsLike: z.number(),
+  precipitation: z.number().optional(),
+  sunshine: z.number().optional(),
+  windSpeed: z.number().optional(),
 });
 
 export type MonthlyTemperature = z.infer<typeof monthlyTemperatureSchema>;

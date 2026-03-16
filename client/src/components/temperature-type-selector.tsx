@@ -6,7 +6,6 @@ const temperatureTypeLabels = {
   average: "Average",
   feelsLike: "Feels Like",
   high: "High",
-  mean: "Mean",
   low: "Low",
 } as const;
 
@@ -14,7 +13,6 @@ const temperatureTypeDescriptions = {
   average: "The average daily temperature for each month, calculated from daily mean temperatures.",
   feelsLike: "Apparent temperature that accounts for humidity and wind conditions, representing how the temperature actually feels to the human body.",
   high: "The average of daily maximum temperatures for each month.",
-  mean: "The arithmetic mean of all recorded temperatures.",
   low: "The average of daily minimum temperatures for each month.",
 } as const;
 

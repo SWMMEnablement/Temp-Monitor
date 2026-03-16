@@ -2,7 +2,9 @@ import { useState, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CitySearch } from "@/components/city-search";
 import { UnitToggle } from "@/components/unit-toggle";
+import { DataError } from "@/components/data-error";
 import { Card } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -26,23 +28,11 @@ import {
   ReferenceLine,
 } from "recharts";
 import { CitySearchResult, MonthlyTemperature, monthNames, decades } from "@shared/schema";
-import { Thermometer, Building, TreePine, ArrowRight, Info, Download } from "lucide-react";
+import { Thermometer, Building, TreePine, ArrowRight, Info, Download, Link2 } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
-
-function convertTemp(celsius: number, toFahrenheit: boolean): number {
-  if (toFahrenheit) return Math.round((celsius * 9) / 5 + 32);
-  return Math.round(celsius * 10) / 10;
-}
-
-function downloadCsv(filename: string, csvContent: string) {
-  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
-}
+import { convertTemp, downloadCsv } from "@/lib/temperature";
+import { classifyKoppen } from "@/lib/koppen";
+import { useLocation } from "wouter";
 
 interface LocationData {
   city: CitySearchResult;
@@ -87,10 +77,41 @@ const SUGGESTED_PAIRS: CityPair[] = [
 ];
 
 export default function HeatIsland() {
+  const [location, setLocation] = useLocation();
+  const params = new URLSearchParams(location.split("?")[1] ?? "");
+  const unitFromUrl = params.get("unit");
+  const decadeFromUrl = params.get("decade");
+
   const [urbanCity, setUrbanCity] = useState<CitySearchResult | null>(DEFAULT_URBAN);
   const [ruralCity, setRuralCity] = useState<CitySearchResult | null>(DEFAULT_RURAL);
-  const [decade, setDecade] = useState("2020s");
-  const [isFahrenheit, setIsFahrenheit] = useState(true);
+  const [decade, setDecade] = useState(decadeFromUrl || "2020s");
+  const [isFahrenheit, setIsFahrenheit] = useState(unitFromUrl === "C" ? false : true);
+
+  const updateUrl = useCallback((fahrenheit: boolean, dec: string) => {
+    const p = new URLSearchParams();
+    p.set("unit", fahrenheit ? "F" : "C");
+    p.set("decade", dec);
+    setLocation(`/heat-island?${p.toString()}`, { replace: true });
+  }, [setLocation]);
+
+  const handleUnitToggle = useCallback((val: boolean) => {
+    setIsFahrenheit(val);
+    updateUrl(val, decade);
+  }, [decade, updateUrl]);
+
+  const handleDecadeChange = useCallback((val: string) => {
+    setDecade(val);
+    updateUrl(isFahrenheit, val);
+  }, [isFahrenheit, updateUrl]);
+
+  const handleCopyLink = useCallback(() => {
+    const url = new URL(window.location.href);
+    const p = new URLSearchParams();
+    p.set("unit", isFahrenheit ? "F" : "C");
+    p.set("decade", decade);
+    url.search = p.toString();
+    navigator.clipboard.writeText(url.toString());
+  }, [isFahrenheit, decade]);
 
   const fetchTemperature = async (city: CitySearchResult): Promise<LocationData> => {
     const params = new URLSearchParams({
@@ -104,14 +125,14 @@ export default function HeatIsland() {
     return { city, temperatures };
   };
 
-  const { data: urbanData, isLoading: urbanLoading } = useQuery<LocationData>({
+  const { data: urbanData, isLoading: urbanLoading, error: urbanError, refetch: refetchUrban } = useQuery<LocationData>({
     queryKey: ["heat-island-urban", urbanCity?.id, decade],
     queryFn: () => fetchTemperature(urbanCity!),
     enabled: !!urbanCity,
     staleTime: 1000 * 60 * 5,
   });
 
-  const { data: ruralData, isLoading: ruralLoading } = useQuery<LocationData>({
+  const { data: ruralData, isLoading: ruralLoading, error: ruralError, refetch: refetchRural } = useQuery<LocationData>({
     queryKey: ["heat-island-rural", ruralCity?.id, decade],
     queryFn: () => fetchTemperature(ruralCity!),
     enabled: !!ruralCity,
@@ -119,7 +140,11 @@ export default function HeatIsland() {
   });
 
   const isLoading = urbanLoading || ruralLoading;
+  const hasError = urbanError || ruralError;
   const hasBothCities = !!urbanData && !!ruralData;
+
+  const urbanKoppen = urbanData ? classifyKoppen(urbanData.temperatures) : null;
+  const ruralKoppen = ruralData ? classifyKoppen(ruralData.temperatures) : null;
 
   const comparisonData = useMemo(() => {
     if (!urbanData || !ruralData) return [];
@@ -176,7 +201,19 @@ export default function HeatIsland() {
               Compare urban vs. rural temperatures to measure heat island effects
             </p>
           </div>
-          <UnitToggle isFahrenheit={isFahrenheit} onToggle={setIsFahrenheit} />
+          <div className="flex items-center gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleCopyLink}
+              data-testid="button-copy-link"
+              title="Copy shareable link"
+            >
+              <Link2 className="w-3.5 h-3.5 mr-1" />
+              Copy Link
+            </Button>
+            <UnitToggle isFahrenheit={isFahrenheit} onToggle={handleUnitToggle} />
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
@@ -189,9 +226,16 @@ export default function HeatIsland() {
             </div>
             <CitySearch onSelectCity={setUrbanCity} placeholder="Search city..." />
             {urbanCity && (
-              <p className="text-xs text-muted-foreground truncate" data-testid="text-urban-city">
-                {urbanCity.name}{urbanCity.admin1 ? `, ${urbanCity.admin1}` : ""}, {urbanCity.country}
-              </p>
+              <div className="flex items-center gap-1.5">
+                <p className="text-xs text-muted-foreground truncate" data-testid="text-urban-city">
+                  {urbanCity.name}{urbanCity.admin1 ? `, ${urbanCity.admin1}` : ""}, {urbanCity.country}
+                </p>
+                {urbanKoppen && (
+                  <Badge variant="secondary" className="text-[10px] px-1 py-0 shrink-0" style={{ borderColor: urbanKoppen.color, color: urbanKoppen.color }}>
+                    {urbanKoppen.code}
+                  </Badge>
+                )}
+              </div>
             )}
           </div>
 
@@ -204,9 +248,16 @@ export default function HeatIsland() {
             </div>
             <CitySearch onSelectCity={setRuralCity} placeholder="Search town..." />
             {ruralCity && (
-              <p className="text-xs text-muted-foreground truncate" data-testid="text-rural-city">
-                {ruralCity.name}{ruralCity.admin1 ? `, ${ruralCity.admin1}` : ""}, {ruralCity.country}
-              </p>
+              <div className="flex items-center gap-1.5">
+                <p className="text-xs text-muted-foreground truncate" data-testid="text-rural-city">
+                  {ruralCity.name}{ruralCity.admin1 ? `, ${ruralCity.admin1}` : ""}, {ruralCity.country}
+                </p>
+                {ruralKoppen && (
+                  <Badge variant="secondary" className="text-[10px] px-1 py-0 shrink-0" style={{ borderColor: ruralKoppen.color, color: ruralKoppen.color }}>
+                    {ruralKoppen.code}
+                  </Badge>
+                )}
+              </div>
             )}
           </div>
 
@@ -214,7 +265,7 @@ export default function HeatIsland() {
             <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
               Decade
             </span>
-            <Select value={decade} onValueChange={setDecade}>
+            <Select value={decade} onValueChange={handleDecadeChange}>
               <SelectTrigger data-testid="select-decade">
                 <SelectValue />
               </SelectTrigger>
@@ -228,7 +279,16 @@ export default function HeatIsland() {
         </div>
       </div>
 
-      {(urbanCity || ruralCity) && (
+      {hasError && (
+        <div className="flex-1 flex items-center justify-center">
+          <DataError
+            error={(urbanError || ruralError) as Error}
+            onRetry={() => { refetchUrban(); refetchRural(); }}
+          />
+        </div>
+      )}
+
+      {!hasError && (urbanCity || ruralCity) && (
         <ScrollArea className="flex-1">
           <div className="p-4 space-y-4">
             <div className="text-center space-y-2" data-testid="text-narrative-intro">

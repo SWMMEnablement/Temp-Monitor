@@ -2,8 +2,10 @@ import { useState, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Slider } from "@/components/ui/slider";
+import { DataError } from "@/components/data-error";
 import {
   LineChart,
   Line,
@@ -15,18 +17,12 @@ import {
   ReferenceArea,
 } from "recharts";
 import { MonthlyTemperature, monthNames } from "@shared/schema";
-import { Heart, MapPin, Search, ChevronDown, ChevronUp, Loader2, Download } from "lucide-react";
+import { Heart, MapPin, Search, ChevronDown, ChevronUp, Download, Link2 } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
-
-function convertTemp(celsius: number, toFahrenheit: boolean): number {
-  if (toFahrenheit) return Math.round((celsius * 9) / 5 + 32);
-  return Math.round(celsius * 10) / 10;
-}
-
-function convertFromDisplay(temp: number, isFahrenheit: boolean): number {
-  if (isFahrenheit) return (temp - 32) * 5 / 9;
-  return temp;
-}
+import { convertTemp, convertFromDisplay, downloadCsv } from "@/lib/temperature";
+import { classifyKoppen } from "@/lib/koppen";
+import { fetchWithConcurrency } from "@/lib/rate-limiter";
+import { useLocation } from "wouter";
 
 interface CityCandidate {
   name: string;
@@ -69,6 +65,33 @@ const SAMPLE_CITIES: CityCandidate[] = [
   { name: "Mumbai", country: "India", latitude: 19.076, longitude: 72.8777 },
 ];
 
+function comfortScore(temp: number, min: number, max: number): number {
+  if (temp >= min && temp <= max) return 100;
+  const ideal = (min + max) / 2;
+  const tolerance = (max - min) / 2;
+  const deviation = Math.abs(temp - ideal) - tolerance;
+  const sigma = Math.max(tolerance * 0.5, 1);
+  return Math.exp(-0.5 * (deviation / sigma) ** 2) * 100;
+}
+
+function consistencyBonus(temps: MonthlyTemperature[], summerMin: number, summerMax: number, winterMin: number, winterMax: number): number {
+  const summerMonths = [4, 5, 6, 7, 8];
+  const winterMonths = [10, 11, 0, 1, 2];
+  let inRange = 0;
+  let total = summerMonths.length + winterMonths.length;
+
+  summerMonths.forEach((i) => {
+    const avg = temps[i]?.average ?? 0;
+    if (avg >= summerMin && avg <= summerMax) inRange++;
+  });
+  winterMonths.forEach((i) => {
+    const avg = temps[i]?.average ?? 0;
+    if (avg >= winterMin && avg <= winterMax) inRange++;
+  });
+
+  return (inRange / total) * 10;
+}
+
 interface MatchResult {
   city: CityCandidate;
   temperatures: MonthlyTemperature[];
@@ -78,62 +101,96 @@ interface MatchResult {
 }
 
 export default function ClimateMatch() {
-  const [isFahrenheit, setIsFahrenheit] = useState(true);
-  const [summerRange, setSummerRange] = useState<[number, number]>([70, 85]);
-  const [winterRange, setWinterRange] = useState<[number, number]>([32, 50]);
-  const [isSearching, setIsSearching] = useState(false);
+  const [location, setLocation] = useLocation();
+  const urlParams = new URLSearchParams(location.split("?")[1] ?? "");
+  const unitFromUrl = urlParams.get("unit");
+
+  const sMinFromUrl = urlParams.get("sMin");
+  const sMaxFromUrl = urlParams.get("sMax");
+  const wMinFromUrl = urlParams.get("wMin");
+  const wMaxFromUrl = urlParams.get("wMax");
+
+  const [isFahrenheit, setIsFahrenheit] = useState(unitFromUrl === "C" ? false : true);
+  const [summerRange, setSummerRange] = useState<[number, number]>([
+    sMinFromUrl ? Number(sMinFromUrl) : 70,
+    sMaxFromUrl ? Number(sMaxFromUrl) : 85,
+  ]);
+  const [winterRange, setWinterRange] = useState<[number, number]>([
+    wMinFromUrl ? Number(wMinFromUrl) : 32,
+    wMaxFromUrl ? Number(wMaxFromUrl) : 50,
+  ]);
   const [hasSearched, setHasSearched] = useState(false);
   const [expandedCity, setExpandedCity] = useState<string | null>(null);
+  const [scanProgress, setScanProgress] = useState(0);
 
-  const { data: cityResults = [], isLoading, refetch } = useQuery<MatchResult[]>({
+  const updateUrl = useCallback((fahrenheit: boolean) => {
+    const p = new URLSearchParams();
+    p.set("unit", fahrenheit ? "F" : "C");
+    setLocation(`/climate-match?${p.toString()}`, { replace: true });
+  }, [setLocation]);
+
+  const handleCopyLink = useCallback(() => {
+    const url = new URL(window.location.href);
+    const p = new URLSearchParams();
+    p.set("unit", isFahrenheit ? "F" : "C");
+    p.set("sMin", summerRange[0].toString());
+    p.set("sMax", summerRange[1].toString());
+    p.set("wMin", winterRange[0].toString());
+    p.set("wMax", winterRange[1].toString());
+    url.search = p.toString();
+    navigator.clipboard.writeText(url.toString());
+  }, [isFahrenheit, summerRange, winterRange]);
+
+  const { data: cityResults = [], isLoading, error, refetch } = useQuery<MatchResult[]>({
     queryKey: ["climate-match", summerRange[0], summerRange[1], winterRange[0], winterRange[1], isFahrenheit],
     queryFn: async () => {
-      setIsSearching(true);
+      setScanProgress(0);
       const summerMinC = convertFromDisplay(summerRange[0], isFahrenheit);
       const summerMaxC = convertFromDisplay(summerRange[1], isFahrenheit);
       const winterMinC = convertFromDisplay(winterRange[0], isFahrenheit);
       const winterMaxC = convertFromDisplay(winterRange[1], isFahrenheit);
 
-      const results = await Promise.all(
-        SAMPLE_CITIES.map(async (city) => {
-          try {
-            const params = new URLSearchParams({
-              latitude: city.latitude.toString(),
-              longitude: city.longitude.toString(),
-              decade: "2020s",
-            });
-            const response = await fetch(`/api/temperature?${params}`);
-            if (!response.ok) return null;
-            const temperatures: MonthlyTemperature[] = await response.json();
+      const tasks = SAMPLE_CITIES.map((city) => async (): Promise<MatchResult | null> => {
+        try {
+          const params = new URLSearchParams({
+            latitude: city.latitude.toString(),
+            longitude: city.longitude.toString(),
+            decade: "2020s",
+          });
+          const response = await fetch(`/api/temperature?${params}`);
+          if (!response.ok) return null;
+          const temperatures: MonthlyTemperature[] = await response.json();
 
-            const summerMonths = [5, 6, 7];
-            const winterMonths = [11, 0, 1];
-            const summerAvg = summerMonths.reduce((a, i) => a + temperatures[i].average, 0) / 3;
-            const winterAvg = winterMonths.reduce((a, i) => a + temperatures[i].average, 0) / 3;
+          const summerMonths = [5, 6, 7];
+          const winterMonths = [11, 0, 1];
+          const summerAvg = summerMonths.reduce((a, i) => a + temperatures[i].average, 0) / 3;
+          const winterAvg = winterMonths.reduce((a, i) => a + temperatures[i].average, 0) / 3;
 
-            let score = 100;
-            if (summerAvg < summerMinC) score -= Math.abs(summerAvg - summerMinC) * 5;
-            if (summerAvg > summerMaxC) score -= Math.abs(summerAvg - summerMaxC) * 5;
-            if (winterAvg < winterMinC) score -= Math.abs(winterAvg - winterMinC) * 5;
-            if (winterAvg > winterMaxC) score -= Math.abs(winterAvg - winterMaxC) * 5;
-            score = Math.max(0, Math.round(score));
+          const summerScore = comfortScore(summerAvg, summerMinC, summerMaxC);
+          const winterScore = comfortScore(winterAvg, winterMinC, winterMaxC);
+          const bonus = consistencyBonus(temperatures, summerMinC, summerMaxC, winterMinC, winterMaxC);
+          const score = Math.max(0, Math.min(100, Math.round((summerScore + winterScore) / 2 + bonus)));
 
-            return {
-              city,
-              temperatures,
-              score,
-              summerAvg: convertTemp(summerAvg, isFahrenheit),
-              winterAvg: convertTemp(winterAvg, isFahrenheit),
-            };
-          } catch {
-            return null;
-          }
-        })
+          return {
+            city,
+            temperatures,
+            score,
+            summerAvg: convertTemp(summerAvg, isFahrenheit),
+            winterAvg: convertTemp(winterAvg, isFahrenheit),
+          };
+        } catch {
+          return null;
+        }
+      });
+
+      const results = await fetchWithConcurrency(
+        tasks,
+        5,
+        100,
+        (completed, total) => setScanProgress(Math.round((completed / total) * 100))
       );
 
-      setIsSearching(false);
-      return results
-        .filter((r): r is MatchResult => r !== null)
+      return (results.filter((r): r is MatchResult => r !== null))
         .sort((a, b) => b.score - a.score);
     },
     enabled: false,
@@ -153,13 +210,7 @@ export default function ClimateMatch() {
       `${i + 1},"${r.city.name}","${r.city.country}",${r.score},${r.summerAvg},${r.winterAvg}`
     );
     const csv = [header, ...rows].join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "climate_match_results.csv";
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadCsv("climate_match_results.csv", csv);
   }, [cityResults, isFahrenheit]);
 
   const unit = isFahrenheit ? "F" : "C";
@@ -190,6 +241,16 @@ export default function ClimateMatch() {
           </div>
           <div className="flex items-center gap-2">
             <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleCopyLink}
+              data-testid="button-copy-link"
+              title="Copy shareable link"
+            >
+              <Link2 className="w-3.5 h-3.5 mr-1" />
+              Copy Link
+            </Button>
+            <Button
               size="sm"
               variant={isFahrenheit ? "default" : "secondary"}
               onClick={() => {
@@ -203,6 +264,7 @@ export default function ClimateMatch() {
                     Math.round(winterRange[1] * 9 / 5 + 32),
                   ]);
                   setIsFahrenheit(true);
+                  updateUrl(true);
                 }
               }}
               data-testid="button-unit-f"
@@ -223,6 +285,7 @@ export default function ClimateMatch() {
                     Math.round((winterRange[1] - 32) * 5 / 9),
                   ]);
                   setIsFahrenheit(false);
+                  updateUrl(false);
                 }
               }}
               data-testid="button-unit-c"
@@ -282,10 +345,9 @@ export default function ClimateMatch() {
               data-testid="button-find-matches"
             >
               {isLoading ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin mr-2" />
-                  Scanning {SAMPLE_CITIES.length} cities...
-                </>
+                <span className="flex items-center gap-2">
+                  Scanning cities...
+                </span>
               ) : (
                 <>
                   <Search className="w-4 h-4 mr-2" />
@@ -294,6 +356,21 @@ export default function ClimateMatch() {
               )}
             </Button>
           </div>
+
+          {isLoading && (
+            <div className="mt-3 space-y-1">
+              <div className="w-full bg-muted rounded-full h-1.5">
+                <div
+                  className="bg-primary h-1.5 rounded-full transition-all duration-300"
+                  style={{ width: `${scanProgress}%` }}
+                  data-testid="progress-scan"
+                />
+              </div>
+              <p className="text-xs text-muted-foreground text-center">
+                Scanning {Math.round(scanProgress * SAMPLE_CITIES.length / 100)} of {SAMPLE_CITIES.length} cities...
+              </p>
+            </div>
+          )}
         </Card>
       </div>
 
@@ -310,7 +387,13 @@ export default function ClimateMatch() {
         </div>
       )}
 
-      {hasSearched && (
+      {hasSearched && error && (
+        <div className="flex-1 flex items-center justify-center">
+          <DataError error={error as Error} onRetry={() => refetch()} />
+        </div>
+      )}
+
+      {hasSearched && !error && (
         <ScrollArea className="flex-1">
           <div className="p-4 space-y-3">
             {isLoading && (
@@ -338,93 +421,106 @@ export default function ClimateMatch() {
                   </Button>
                 </div>
 
-                {cityResults.map((result, index) => (
-                  <Card key={result.city.name} className="overflow-visible">
-                    <button
-                      type="button"
-                      className="w-full p-3 flex items-center gap-3 text-left hover-elevate"
-                      onClick={() => setExpandedCity(expandedCity === result.city.name ? null : result.city.name)}
-                      data-testid={`button-result-${index}`}
-                    >
-                      <div className="flex items-center justify-center w-8 h-8 rounded-md bg-muted text-sm font-bold shrink-0">
-                        {index + 1}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-medium">{result.city.name}</span>
-                          <span className="text-xs text-muted-foreground">
-                            {result.city.admin1 ? `${result.city.admin1}, ` : ""}{result.city.country}
-                          </span>
+                {cityResults.map((result, index) => {
+                  const koppen = classifyKoppen(result.temperatures);
+                  return (
+                    <Card key={result.city.name} className="overflow-visible">
+                      <button
+                        type="button"
+                        className="w-full p-3 flex items-center gap-3 text-left hover-elevate"
+                        onClick={() => setExpandedCity(expandedCity === result.city.name ? null : result.city.name)}
+                        data-testid={`button-result-${index}`}
+                      >
+                        <div className="flex items-center justify-center w-8 h-8 rounded-md bg-muted text-sm font-bold shrink-0">
+                          {index + 1}
                         </div>
-                        <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5 flex-wrap">
-                          <span>Summer: {result.summerAvg}°{unit}</span>
-                          <span>Winter: {result.winterAvg}°{unit}</span>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <div className="text-right">
-                          <p className={`text-lg font-bold ${getScoreColor(result.score)}`}>
-                            {result.score}%
-                          </p>
-                          <p className="text-xs text-muted-foreground">{getScoreLabel(result.score)}</p>
-                        </div>
-                        {expandedCity === result.city.name ? (
-                          <ChevronUp className="w-4 h-4 text-muted-foreground" />
-                        ) : (
-                          <ChevronDown className="w-4 h-4 text-muted-foreground" />
-                        )}
-                      </div>
-                    </button>
-
-                    {expandedCity === result.city.name && (
-                      <div className="p-3 pt-0 border-t border-border mt-1">
-                        <div className="h-[200px] mt-3">
-                          <ResponsiveContainer width="100%" height="100%">
-                            <LineChart
-                              data={monthNames.map((month, i) => ({
-                                month,
-                                temp: convertTemp(result.temperatures[i].average, isFahrenheit),
-                              }))}
-                              margin={{ top: 10, right: 10, left: 10, bottom: 10 }}
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-medium">{result.city.name}</span>
+                            <span className="text-xs text-muted-foreground">
+                              {result.city.admin1 ? `${result.city.admin1}, ` : ""}{result.city.country}
+                            </span>
+                            <Badge
+                              variant="secondary"
+                              className="text-[10px] px-1 py-0"
+                              style={{ borderColor: koppen.color, color: koppen.color }}
                             >
-                              <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" strokeOpacity={0.5} />
-                              <XAxis dataKey="month" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={{ stroke: "hsl(var(--border))" }} />
-                              <YAxis tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={{ stroke: "hsl(var(--border))" }} tickFormatter={(v) => `${v}°`} />
-                              <ReferenceArea
-                                y1={summerRange[0]}
-                                y2={summerRange[1]}
-                                fill="#22c55e"
-                                fillOpacity={0.08}
-                                label={{ value: "Summer ideal", fill: "hsl(var(--muted-foreground))", fontSize: 10, position: "insideTopRight" }}
-                              />
-                              <ReferenceArea
-                                y1={winterRange[0]}
-                                y2={winterRange[1]}
-                                fill="#3b82f6"
-                                fillOpacity={0.08}
-                                label={{ value: "Winter ideal", fill: "hsl(var(--muted-foreground))", fontSize: 10, position: "insideTopRight" }}
-                              />
-                              <Line
-                                type="monotone"
-                                dataKey="temp"
-                                stroke="hsl(var(--primary))"
-                                strokeWidth={2}
-                                dot={{ r: 3, fill: "hsl(var(--primary))" }}
-                              />
-                              <Tooltip
-                                contentStyle={{ backgroundColor: "hsl(var(--popover))", border: "1px solid hsl(var(--popover-border))", borderRadius: "8px" }}
-                                formatter={(value: number) => [`${value}°${unit}`, "Avg Temp"]}
-                              />
-                            </LineChart>
-                          </ResponsiveContainer>
+                              {koppen.code} · {koppen.label}
+                            </Badge>
+                          </div>
+                          <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5 flex-wrap">
+                            <span>Summer: {result.summerAvg}°{unit}</span>
+                            <span>Winter: {result.winterAvg}°{unit}</span>
+                          </div>
                         </div>
-                        <p className="text-xs text-muted-foreground mt-2">
-                          Shaded areas show your preferred temperature ranges. The line shows {result.city.name}'s actual monthly averages (2020s).
-                        </p>
-                      </div>
-                    )}
-                  </Card>
-                ))}
+                        <div className="flex items-center gap-2 shrink-0">
+                          <div className="text-right">
+                            <p className={`text-lg font-bold ${getScoreColor(result.score)}`}>
+                              {result.score}%
+                            </p>
+                            <p className="text-xs text-muted-foreground">{getScoreLabel(result.score)}</p>
+                          </div>
+                          {expandedCity === result.city.name ? (
+                            <ChevronUp className="w-4 h-4 text-muted-foreground" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-muted-foreground" />
+                          )}
+                        </div>
+                      </button>
+
+                      {expandedCity === result.city.name && (
+                        <div className="p-3 pt-0 border-t border-border mt-1">
+                          <div className="h-[200px] mt-3">
+                            <ResponsiveContainer width="100%" height="100%">
+                              <LineChart
+                                data={monthNames.map((month, i) => ({
+                                  month,
+                                  temp: convertTemp(result.temperatures[i].average, isFahrenheit),
+                                }))}
+                                margin={{ top: 10, right: 10, left: 10, bottom: 10 }}
+                              >
+                                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" strokeOpacity={0.5} />
+                                <XAxis dataKey="month" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={{ stroke: "hsl(var(--border))" }} />
+                                <YAxis tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={{ stroke: "hsl(var(--border))" }} tickFormatter={(v) => `${v}°`} />
+                                <ReferenceArea
+                                  y1={summerRange[0]}
+                                  y2={summerRange[1]}
+                                  fill="#22c55e"
+                                  fillOpacity={0.08}
+                                  label={{ value: "Summer ideal", fill: "hsl(var(--muted-foreground))", fontSize: 10, position: "insideTopRight" }}
+                                />
+                                <ReferenceArea
+                                  y1={winterRange[0]}
+                                  y2={winterRange[1]}
+                                  fill="#3b82f6"
+                                  fillOpacity={0.08}
+                                  label={{ value: "Winter ideal", fill: "hsl(var(--muted-foreground))", fontSize: 10, position: "insideTopRight" }}
+                                />
+                                <Line
+                                  type="monotone"
+                                  dataKey="temp"
+                                  stroke="hsl(var(--primary))"
+                                  strokeWidth={2}
+                                  dot={{ r: 3, fill: "hsl(var(--primary))" }}
+                                />
+                                <Tooltip
+                                  contentStyle={{ backgroundColor: "hsl(var(--popover))", border: "1px solid hsl(var(--popover-border))", borderRadius: "8px" }}
+                                  formatter={(value: number) => [`${value}°${unit}`, "Avg Temp"]}
+                                />
+                              </LineChart>
+                            </ResponsiveContainer>
+                          </div>
+                          <p className="text-xs text-muted-foreground mt-2">
+                            Shaded areas show your preferred temperature ranges. The line shows {result.city.name}'s actual monthly averages (2020s).
+                            <span className="ml-1 font-medium" style={{ color: koppen.color }}>
+                              {koppen.label} climate — {koppen.description}.
+                            </span>
+                          </p>
+                        </div>
+                      )}
+                    </Card>
+                  );
+                })}
               </>
             )}
           </div>

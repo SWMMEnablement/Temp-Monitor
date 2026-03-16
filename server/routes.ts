@@ -41,6 +41,9 @@ interface OpenMeteoClimateResponse {
     apparent_temperature_max?: number[];
     apparent_temperature_min?: number[];
     apparent_temperature_mean?: number[];
+    precipitation_sum?: number[];
+    sunshine_duration?: number[];
+    wind_speed_10m_max?: number[];
   };
 }
 
@@ -75,7 +78,10 @@ function calculateMonthlyAverages(
   meanTemps: number[],
   feelsLikeMax: number[],
   feelsLikeMin: number[],
-  feelsLikeMean: number[]
+  feelsLikeMean: number[],
+  precipitationSums: number[],
+  sunshineDurations: number[],
+  windSpeedMaxes: number[]
 ) {
   const monthlyData: {
     [month: number]: {
@@ -83,11 +89,14 @@ function calculateMonthlyAverages(
       low: number[];
       average: number[];
       feelsLike: number[];
+      precipitation: number[];
+      sunshine: number[];
+      windSpeed: number[];
     };
   } = {};
 
   for (let i = 0; i < 12; i++) {
-    monthlyData[i] = { high: [], low: [], average: [], feelsLike: [] };
+    monthlyData[i] = { high: [], low: [], average: [], feelsLike: [], precipitation: [], sunshine: [], windSpeed: [] };
   }
 
   times.forEach((time, index) => {
@@ -108,25 +117,48 @@ function calculateMonthlyAverages(
     } else if (feelsLikeMax[index] !== undefined && feelsLikeMin[index] !== undefined) {
       monthlyData[month].feelsLike.push((feelsLikeMax[index] + feelsLikeMin[index]) / 2);
     }
+    if (precipitationSums[index] !== undefined) {
+      monthlyData[month].precipitation.push(precipitationSums[index]);
+    }
+    if (sunshineDurations[index] !== undefined) {
+      monthlyData[month].sunshine.push(sunshineDurations[index]);
+    }
+    if (windSpeedMaxes[index] !== undefined) {
+      monthlyData[month].windSpeed.push(windSpeedMaxes[index]);
+    }
   });
 
-  const monthNames = [
+  const monthNamesList = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun",
     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
   ];
 
-  return monthNames.map((month, index) => {
+  return monthNamesList.map((month, index) => {
     const data = monthlyData[index];
     const avg = (arr: number[]) =>
       arr.length > 0 ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+    const sum = (arr: number[]) =>
+      arr.length > 0 ? arr.reduce((a, b) => a + b, 0) : 0;
 
-    return {
+    const result: Record<string, string | number> = {
       month,
       high: Math.round(avg(data.high) * 10) / 10,
       low: Math.round(avg(data.low) * 10) / 10,
       average: Math.round(avg(data.average) * 10) / 10,
       feelsLike: Math.round(avg(data.feelsLike) * 10) / 10,
     };
+
+    if (data.precipitation.length > 0) {
+      result.precipitation = Math.round(avg(data.precipitation) * 10) / 10;
+    }
+    if (data.sunshine.length > 0) {
+      result.sunshine = Math.round(avg(data.sunshine) / 3600 * 10) / 10;
+    }
+    if (data.windSpeed.length > 0) {
+      result.windSpeed = Math.round(avg(data.windSpeed) * 10) / 10;
+    }
+
+    return result;
   });
 }
 
@@ -188,7 +220,8 @@ export async function registerRoutes(
           `latitude=${latitude}&longitude=${longitude}` +
           `&start_date=${startDate}&end_date=${endDate}` +
           `&daily=temperature_2m_max,temperature_2m_min,temperature_2m_mean,` +
-          `apparent_temperature_max,apparent_temperature_min,apparent_temperature_mean` +
+          `apparent_temperature_max,apparent_temperature_min,apparent_temperature_mean,` +
+          `precipitation_sum,sunshine_duration,wind_speed_10m_max` +
           `&timezone=auto`
       );
 
@@ -211,7 +244,10 @@ export async function registerRoutes(
         data.daily.temperature_2m_mean || [],
         data.daily.apparent_temperature_max || [],
         data.daily.apparent_temperature_min || [],
-        data.daily.apparent_temperature_mean || []
+        data.daily.apparent_temperature_mean || [],
+        data.daily.precipitation_sum || [],
+        data.daily.sunshine_duration || [],
+        data.daily.wind_speed_10m_max || []
       );
 
       temperatureCache.set(cacheKey, { data: monthlyTemperatures, timestamp: Date.now() });

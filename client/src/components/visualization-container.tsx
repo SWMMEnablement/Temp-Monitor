@@ -21,20 +21,20 @@ export function VisualizationContainer({
   isFahrenheit,
   isLoading,
 }: VisualizationContainerProps) {
-  const [activeView, setActiveView] = useState<"polar" | "line" | "table">("polar");
+  const [activeView, setActiveView] = useState<"line" | "polar" | "table">("line");
 
   return (
     <Card className="flex flex-col h-full overflow-hidden">
       <div className="flex items-center justify-between gap-4 p-3 border-b border-card-border flex-wrap">
         <Tabs value={activeView} onValueChange={(v) => setActiveView(v as "polar" | "line" | "table")}>
           <TabsList>
-            <TabsTrigger value="polar" className="gap-1.5" data-testid="tab-polar">
-              <BarChart3 className="h-4 w-4" />
-              <span className="hidden sm:inline">Radial</span>
-            </TabsTrigger>
             <TabsTrigger value="line" className="gap-1.5" data-testid="tab-line">
               <LineChartIcon className="h-4 w-4" />
               <span className="hidden sm:inline">Line</span>
+            </TabsTrigger>
+            <TabsTrigger value="polar" className="gap-1.5" data-testid="tab-polar">
+              <BarChart3 className="h-4 w-4" />
+              <span className="hidden sm:inline">Radial</span>
             </TabsTrigger>
             <TabsTrigger value="table" className="gap-1.5" data-testid="tab-table">
               <TableIcon className="h-4 w-4" />

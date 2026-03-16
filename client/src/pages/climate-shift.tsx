@@ -2,8 +2,10 @@ import { useState, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CitySearch } from "@/components/city-search";
 import { UnitToggle } from "@/components/unit-toggle";
+import { DataError } from "@/components/data-error";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   LineChart,
@@ -19,8 +21,11 @@ import {
   AreaChart,
 } from "recharts";
 import { CitySearchResult, MonthlyTemperature, monthNames } from "@shared/schema";
-import { TrendingUp, TrendingDown, Minus, Flame, Snowflake, ArrowRight, Download, MapPin } from "lucide-react";
+import { TrendingUp, TrendingDown, Minus, Flame, Snowflake, ArrowRight, Download, MapPin, Link2 } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { convertTemp, downloadCsv } from "@/lib/temperature";
+import { classifyKoppen } from "@/lib/koppen";
+import { useLocation } from "wouter";
 
 const decadeList = ["1960s", "1970s", "1980s", "1990s", "2000s", "2010s", "2020s"];
 const decadeColors = [
@@ -50,9 +55,10 @@ const SUGGESTED_CITIES: CitySearchResult[] = [
   { id: 993800, name: "Cape Town", latitude: -33.9249, longitude: 18.4241, country: "South Africa" },
 ];
 
-function convertTemp(celsius: number, toFahrenheit: boolean): number {
-  if (toFahrenheit) return Math.round((celsius * 9) / 5 + 32);
-  return Math.round(celsius * 10) / 10;
+const ALL_KNOWN_CITIES = [DEFAULT_CITY, ...SUGGESTED_CITIES];
+
+function findCityById(id: number): CitySearchResult | null {
+  return ALL_KNOWN_CITIES.find((c) => c.id === id) || null;
 }
 
 interface DecadeData {
@@ -61,21 +67,45 @@ interface DecadeData {
   color: string;
 }
 
-function downloadCsv(filename: string, csvContent: string) {
-  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
-}
-
 export default function ClimateShift() {
-  const [selectedCity, setSelectedCity] = useState<CitySearchResult | null>(DEFAULT_CITY);
-  const [isFahrenheit, setIsFahrenheit] = useState(true);
+  const [location, setLocation] = useLocation();
+  const params = new URLSearchParams(location.split("?")[1] ?? "");
+  const cityIdFromUrl = params.get("city");
+  const unitFromUrl = params.get("unit");
 
-  const { data: decadeData = [], isLoading } = useQuery<DecadeData[]>({
+  const initialCity = cityIdFromUrl ? findCityById(Number(cityIdFromUrl)) || DEFAULT_CITY : DEFAULT_CITY;
+  const initialUnit = unitFromUrl === "C" ? false : true;
+
+  const [selectedCity, setSelectedCity] = useState<CitySearchResult | null>(initialCity);
+  const [isFahrenheit, setIsFahrenheit] = useState(initialUnit);
+
+  const updateUrl = useCallback((city: CitySearchResult | null, fahrenheit: boolean) => {
+    const p = new URLSearchParams();
+    if (city) p.set("city", city.id.toString());
+    p.set("unit", fahrenheit ? "F" : "C");
+    setLocation(`/?${p.toString()}`, { replace: true });
+  }, [setLocation]);
+
+  const handleSelectCity = useCallback((city: CitySearchResult) => {
+    setSelectedCity(city);
+    updateUrl(city, isFahrenheit);
+  }, [isFahrenheit, updateUrl]);
+
+  const handleUnitToggle = useCallback((val: boolean) => {
+    setIsFahrenheit(val);
+    updateUrl(selectedCity, val);
+  }, [selectedCity, updateUrl]);
+
+  const handleCopyLink = useCallback(() => {
+    const url = new URL(window.location.href);
+    const p = new URLSearchParams();
+    if (selectedCity) p.set("city", selectedCity.id.toString());
+    p.set("unit", isFahrenheit ? "F" : "C");
+    url.search = p.toString();
+    navigator.clipboard.writeText(url.toString());
+  }, [selectedCity, isFahrenheit]);
+
+  const { data: decadeData = [], isLoading, error, refetch } = useQuery<DecadeData[]>({
     queryKey: ["climate-shift", selectedCity?.id],
     queryFn: async () => {
       if (!selectedCity) return [];
@@ -100,6 +130,9 @@ export default function ClimateShift() {
     enabled: !!selectedCity,
     staleTime: 1000 * 60 * 10,
   });
+
+  const latestTemps = decadeData.length > 0 ? decadeData[decadeData.length - 1].temperatures : null;
+  const koppenClass = latestTemps ? classifyKoppen(latestTemps) : null;
 
   const chartData = useMemo(() => {
     if (decadeData.length === 0) return [];
@@ -197,10 +230,20 @@ export default function ClimateShift() {
             </p>
           </div>
           <div className="flex items-center gap-3 flex-wrap">
-            <UnitToggle isFahrenheit={isFahrenheit} onToggle={setIsFahrenheit} />
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleCopyLink}
+              data-testid="button-copy-link"
+              title="Copy shareable link"
+            >
+              <Link2 className="w-3.5 h-3.5 mr-1" />
+              Copy Link
+            </Button>
+            <UnitToggle isFahrenheit={isFahrenheit} onToggle={handleUnitToggle} />
             <div className="w-[260px]">
               <CitySearch
-                onSelectCity={setSelectedCity}
+                onSelectCity={handleSelectCity}
                 placeholder="Search for a city..."
               />
             </div>
@@ -215,7 +258,7 @@ export default function ClimateShift() {
                 key={city.id}
                 variant="ghost"
                 size="sm"
-                onClick={() => setSelectedCity(city)}
+                onClick={() => handleSelectCity(city)}
                 data-testid={`button-quick-${city.name.toLowerCase().replace(/\s+/g, "-")}`}
               >
                 <MapPin className="w-3 h-3 mr-1" />
@@ -240,7 +283,7 @@ export default function ClimateShift() {
                   key={city.id}
                   variant="outline"
                   size="sm"
-                  onClick={() => setSelectedCity(city)}
+                  onClick={() => handleSelectCity(city)}
                   data-testid={`button-suggest-${city.name.toLowerCase().replace(/\s+/g, "-")}`}
                 >
                   <MapPin className="w-3 h-3 mr-1" />
@@ -252,7 +295,13 @@ export default function ClimateShift() {
         </div>
       )}
 
-      {selectedCity && (
+      {selectedCity && error && (
+        <div className="flex-1 flex items-center justify-center">
+          <DataError error={error as Error} onRetry={() => refetch()} cityName={selectedCity.name} />
+        </div>
+      )}
+
+      {selectedCity && !error && (
         <ScrollArea className="flex-1">
           <div className="p-4 space-y-4">
             <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -263,6 +312,16 @@ export default function ClimateShift() {
                 <span className="text-sm text-muted-foreground">
                   {selectedCity.admin1 ? `${selectedCity.admin1}, ` : ""}{selectedCity.country}
                 </span>
+                {koppenClass && (
+                  <Badge
+                    variant="secondary"
+                    className="text-xs"
+                    style={{ borderColor: koppenClass.color, color: koppenClass.color }}
+                    data-testid="badge-koppen"
+                  >
+                    {koppenClass.code} · {koppenClass.label}
+                  </Badge>
+                )}
               </div>
               {decadeData.length > 0 && !isLoading && (
                 <Button
@@ -450,6 +509,18 @@ export default function ClimateShift() {
                 <Card className="p-4">
                   <h3 className="text-sm font-semibold mb-3">What does this mean?</h3>
                   <div className="space-y-3 text-sm text-muted-foreground">
+                    {koppenClass && (
+                      <div className="flex gap-2">
+                        <MapPin className="w-4 h-4 shrink-0 mt-0.5" style={{ color: koppenClass.color }} />
+                        <p>
+                          <span className="font-medium text-foreground">{selectedCity.name}</span> has a{" "}
+                          <span className="font-semibold" style={{ color: koppenClass.color }}>
+                            {koppenClass.label}
+                          </span>{" "}
+                          climate ({koppenClass.code}): {koppenClass.description}.
+                        </p>
+                      </div>
+                    )}
                     {overallStats.avgWarming > 0 && (
                       <div className="flex gap-2">
                         <TrendingUp className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
